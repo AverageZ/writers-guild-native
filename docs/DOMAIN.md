@@ -13,7 +13,9 @@ A **narrative claim** is extracted from current prose. It may agree, conflict, b
 
 A **story event** is an explicit writer-established transition with entity, property, value, story time, sequence and evidence. Computed state replays applicable events over applicable canon, returning provenance. Properties are open strings (`rank`, `location`, `owner`, `knowledge.secret`, etc.), not a fixed character schema. Entity values use stable IDs where relationships require them.
 
-A **scene** has a presentation order and an independent chronological time. Flashbacks can appear late while being queried early. A **story** has its own world-time offset and does not inherit events from sibling stories. A knowledge event in Chapter 8 cannot leak into Chapter 5, regardless of array or retrieval order.
+A **Story** has an ordered sequence of **Chapters**, each containing an ordered mix of prose **Scenes** and **Level blocks**. Chapters can be empty and own no prose or story time. A chapter's identity, optional title, and display number are separate. Regular chapters number from 1; explicit Prologue and Epilogue roles are unnumbered and can occur only first and last respectively.
+
+A block's story time is independent of its position in the manuscript. Flashbacks can appear late while being queried early. A Story has its own world-time offset and does not inherit events from sibling stories. A future event cannot leak into an earlier query regardless of presentation order.
 
 An **observation** is an agent's question or critique anchored to a manuscript revision and backed by application evidence. Accepting a critique is feedback, not permission to rewrite prose or promote a claim to fact. The writer explicitly establishes state using structured controls.
 
@@ -23,7 +25,7 @@ Sources are referenced by stable IDs. Text anchors include UTF-16 range, quote, 
 
 ## Agreed Level workspace language
 
-These terms resolve [the Level workspace contract (#14)](https://github.com/AverageZ/writers-guild-native/issues/14), using the [confirmed mixed Scene/Level hierarchy](https://github.com/AverageZ/writers-guild-native/issues/5#issuecomment-6370783133). They describe agreed design, not implemented storage, UI or gameplay; the [Level workspace decision](DECISIONS/002-level-workspace-contract.md) records behavior and trade-offs.
+The [Level workspace contract (#14)](https://github.com/AverageZ/writers-guild-native/issues/14) builds on the [confirmed mixed Scene/Level hierarchy](https://github.com/AverageZ/writers-guild-native/issues/5#issuecomment-6370783133). The [Level workspace decision](DECISIONS/002-level-workspace-contract.md) records the full agreed behavior, including actions not yet available in the app.
 
 **Level block**: A first-class manuscript block for a separately authored playable action sequence, not a prose Scene; its writing-workspace representation is nonplayable. It belongs to exactly one chapter in its story and retains stable identity and explicit story time independently of presentation order.
 

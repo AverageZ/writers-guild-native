@@ -68,10 +68,11 @@ public struct DeterministicAnalyzer: Analyzer {
             profiles.first { $0.enabled && $0.categories.contains { $0.caseInsensitiveCompare(category) == .orderedSame } }
         }
         func anchor(_ range: NSRange) -> TextAnchor { AnchorResolver.make(manuscript: context.manuscript, range: range) }
+        let sceneLabel = context.library.sceneLabel(context.scene)
         func currentEvidence(_ range: NSRange) -> EvidenceReference {
             let a = anchor(range)
             return EvidenceReference(id: "text:\(context.scene.id):\(context.manuscript.revision):\(range.location):\(range.length)", kind: "manuscript", sourceID: context.scene.id,
-                                     label: "\(context.scene.chapter) · \(context.scene.title)", quote: a.quote, anchor: a)
+                                     label: sceneLabel, quote: a.quote, anchor: a)
         }
         func emit(_ category: String, _ rule: String, _ range: NSRange, _ confidence: Double,
                   _ message: String, _ question: String, _ evidence: [EvidenceReference] = []) {

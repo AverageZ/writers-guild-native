@@ -2,7 +2,7 @@ import Foundation
 
 public enum Greyhaven {
     /// Stable fixture IDs support manual exploration and deterministic regressions.
-    /// The intentional problem passage is `scene-5`; Chapter 8 is stored first to expose retrieval-order bugs.
+    /// The intentional problem passage is `scene-5`; future prose is stored first to expose retrieval-order bugs.
     public static func make() -> Library {
         var library = Library()
         let world = World(id: "greyhaven", name: "Greyhaven")
@@ -10,14 +10,24 @@ public enum Greyhaven {
         let otherStory = Story(id: "story-watch", worldID: world.id, title: "The Quiet Watch", worldOffset: 100)
         library.worlds = [world]
         library.stories = [story, otherStory]
-        let future = Scene(id: "scene-8", storyID: story.id, title: "The confession", chapter: "Chapter 8", order: 8, time: 8)
-        let beginning = Scene(id: "scene-1", storyID: story.id, title: "The south stair", chapter: "Chapter 1", order: 1, time: 1)
-        let gift = Scene(id: "scene-2", storyID: story.id, title: "A key entrusted", chapter: "Chapter 2", order: 2, time: 2)
-        let promotion = Scene(id: "scene-4", storyID: story.id, title: "The new insignia", chapter: "Chapter 4", order: 4, time: 4)
-        let late = Scene(id: "scene-5", storyID: story.id, title: "The road to Old Town", chapter: "Chapter 5", order: 5, time: 5)
-        let flashback = Scene(id: "scene-flashback", storyID: story.id, title: "Before the insignia", chapter: "Chapter 6 · Flashback", order: 6, time: 2)
-        let watch = Scene(id: "scene-watch", storyID: otherStory.id, title: "Another telling", chapter: "Chapter 1", order: 1, time: 1)
+        let future = Scene(id: "scene-8", storyID: story.id, title: "The confession", time: 8)
+        let beginning = Scene(id: "scene-1", storyID: story.id, title: "The south stair", time: 1)
+        let gift = Scene(id: "scene-2", storyID: story.id, title: "A key entrusted", time: 2)
+        let promotion = Scene(id: "scene-4", storyID: story.id, title: "The new insignia", time: 4)
+        let late = Scene(id: "scene-5", storyID: story.id, title: "The road to Old Town", time: 5)
+        let flashback = Scene(id: "scene-flashback", storyID: story.id, title: "Before the insignia", time: 2)
+        let watch = Scene(id: "scene-watch", storyID: otherStory.id, title: "Another telling", time: 1)
         library.scenes = [future, beginning, gift, promotion, late, flashback, watch]
+        let crossing = Level(id: "level-south-road", title: "Crossing the southern road", time: 2,
+                             intentNote: "Take the travelers from the south stair to the key handoff.")
+        library.chapters = [
+            Chapter(id: "chapter-south-road", storyID: story.id, blocks: [.scene(beginning.id), .level(crossing), .scene(gift.id)]),
+            Chapter(id: "chapter-insignia", storyID: story.id, blocks: [.scene(promotion.id)]),
+            Chapter(id: "chapter-old-town", storyID: story.id, blocks: [.scene(late.id)]),
+            Chapter(id: "chapter-flashback", storyID: story.id, title: "Flashback", blocks: [.scene(flashback.id)]),
+            Chapter(id: "chapter-confession", storyID: story.id, blocks: [.scene(future.id)]),
+            Chapter(id: "chapter-watch", storyID: otherStory.id, blocks: [.scene(watch.id)])
+        ]
         library.entities = [
             Entity(id: "rowan", worldID: world.id, name: "Rowan", aliases: ["Rowan Ash"]),
             Entity(id: "mara", worldID: world.id, name: "Mara"),
@@ -64,18 +74,19 @@ public enum Greyhaven {
             manuscript(flashback, ["Private Rowan waited beside the south stair. The new insignia was still two days away."]),
             manuscript(watch, ["Private Rowan watched the dawn. Mara held the brass key. In this telling, neither promotion nor gift had happened."])
         ]
-        func sceneEvidence(_ scene: Scene, _ quote: String, _ suffix: String) -> EvidenceReference {
+        // These accepted citations retain their original labels, independent of today's chapter numbering.
+        func sceneEvidence(_ scene: Scene, _ quote: String, _ suffix: String, chapterAtCapture: Int) -> EvidenceReference {
             let source = library.manuscripts.first { $0.sceneID == scene.id }!
             let range = (source.text as NSString).range(of: quote)
             return EvidenceReference(id: "evidence-\(suffix)", kind: "manuscript", sourceID: scene.id,
-                                     label: "\(scene.chapter) · \(scene.title)", quote: quote,
+                                     label: "Chapter \(chapterAtCapture) · \(scene.title)", quote: quote,
                                      anchor: AnchorResolver.make(manuscript: source, range: range))
         }
         library.events = [
-            StoryEvent(id: "event-knowledge", storyID: story.id, sceneID: future.id, time: future.time, entityID: "jonas", property: "knowledge.brothersKiller", value: "true", previousValue: "false", evidence: sceneEvidence(future, "Jonas learned who killed his brother.", "confession")),
-            StoryEvent(id: "event-exit", storyID: story.id, sceneID: beginning.id, time: beginning.time, entityID: "party", property: "location", value: "south-exit", evidence: sceneEvidence(beginning, "The party emerged through the dungeon's southern exit.", "exit")),
-            StoryEvent(id: "event-key", storyID: story.id, sceneID: gift.id, time: gift.time, entityID: "brass-key", property: "owner", value: "elise", previousValue: "mara", evidence: sceneEvidence(gift, "Mara gave the brass key to Elise.", "gift")),
-            StoryEvent(id: "event-promotion", storyID: story.id, sceneID: promotion.id, time: promotion.time, entityID: "rowan", property: "rank", value: "Corporal", previousValue: "Private", evidence: sceneEvidence(promotion, "Rowan was promoted to Corporal.", "promotion"))
+            StoryEvent(id: "event-knowledge", storyID: story.id, sceneID: future.id, time: future.time, entityID: "jonas", property: "knowledge.brothersKiller", value: "true", previousValue: "false", evidence: sceneEvidence(future, "Jonas learned who killed his brother.", "confession", chapterAtCapture: 8)),
+            StoryEvent(id: "event-exit", storyID: story.id, sceneID: beginning.id, time: beginning.time, entityID: "party", property: "location", value: "south-exit", evidence: sceneEvidence(beginning, "The party emerged through the dungeon's southern exit.", "exit", chapterAtCapture: 1)),
+            StoryEvent(id: "event-key", storyID: story.id, sceneID: gift.id, time: gift.time, entityID: "brass-key", property: "owner", value: "elise", previousValue: "mara", evidence: sceneEvidence(gift, "Mara gave the brass key to Elise.", "gift", chapterAtCapture: 2)),
+            StoryEvent(id: "event-promotion", storyID: story.id, sceneID: promotion.id, time: promotion.time, entityID: "rowan", property: "rank", value: "Corporal", previousValue: "Private", evidence: sceneEvidence(promotion, "Rowan was promoted to Corporal.", "promotion", chapterAtCapture: 4))
         ]
         library.agents = DeterministicAnalyzer.defaultAgents
         return library

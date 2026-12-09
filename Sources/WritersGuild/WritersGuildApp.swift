@@ -13,7 +13,11 @@ struct WritersGuildApp: App {
                     delegate.model = model
                     NSApplication.shared.setActivationPolicy(.regular)
                     NSApplication.shared.activate(ignoringOtherApps: true)
-                    if CommandLine.arguments.contains("--smoke-test") { NativeSmoke.run(model: model) }
+                    if CommandLine.arguments.contains("--mixed-chapter-smoke") {
+                        MixedChapterSmoke.run(model: model)
+                    } else if CommandLine.arguments.contains("--smoke-test") {
+                        NativeSmoke.run(model: model)
+                    }
                 }
         }
         .defaultSize(width: 1280, height: 820)

@@ -16,6 +16,7 @@ struct AnalysisTests {
         let geography = try #require(result.observations.first { $0.id.contains(":direction-") })
         #expect(geography.anchor.quote == "headed south toward Old Town")
         #expect(Set(geography.evidence.map(\.sourceID)).isSuperset(of: ["lore-geography", "scene-1", "scene-5"]))
+        #expect(geography.evidence.first { $0.sourceID == "scene-5" }?.label == "Chapter 3 · The road to Old Town")
         let rank = try #require(result.observations.first { $0.id.contains(":rank-") })
         #expect(rank.anchor.quote == "Private Rowan")
         #expect(rank.evidence.contains { $0.sourceID == "scene-4" && $0.quote == "Rowan was promoted to Corporal." })

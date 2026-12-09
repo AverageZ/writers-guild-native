@@ -12,8 +12,8 @@ extension LibraryStore {
     }
 
     static func validate(_ library: Library) throws {
-        func require(_ condition: Bool, _ message: String) throws {
-            guard condition else { throw LibraryStoreError.invalidData(message) }
+        func require(_ condition: Bool, _ message: @autoclosure () -> String) throws {
+            guard condition else { throw LibraryStoreError.invalidData(message()) }
         }
         func indexed<T>(_ values: [T], id: (T) -> ID, kind: String) throws -> [ID: T] {
             var result: [ID: T] = [:]
@@ -28,17 +28,6 @@ extension LibraryStore {
             try require(!id.isEmpty && id != "." && id != ".." && id.utf8.count <= 128 &&
                         id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) },
                         "Unsafe source identifier \(id).")
-        }
-        func anchor(_ anchor: TextAnchor) throws {
-            try validateID(anchor.sceneID)
-            try require(anchor.revision >= 0 && anchor.start >= 0 && anchor.length >= 0 && anchor.start <= Int.max - anchor.length, "Invalid text anchor range or revision.")
-            // Historical anchors may outlive their text. Never require current text
-            // to match a previous revision's offsets or quote.
-        }
-        func evidence(_ evidence: EvidenceReference) throws {
-            try validateID(evidence.id)
-            try validateID(evidence.sourceID)
-            if let value = evidence.anchor { try anchor(value) }
         }
         let worlds = try indexed(library.worlds, id: { $0.id }, kind: "world")
         let stories = try indexed(library.stories, id: { $0.id }, kind: "story")
@@ -55,12 +44,52 @@ extension LibraryStore {
         _ = try indexed(library.memories, id: { $0.id }, kind: "memory")
         _ = try indexed(library.reviewRuns, id: { $0.id }, kind: "review run")
         for value in library.stories { try require(worlds[value.worldID] != nil, "Story \(value.id) has no world.") }
+        var chapterIDs: Set<ID> = []
+        var blockIDs: Set<ID> = []
+        var previousRoleByStory: [ID: ChapterRole] = [:]
+        for chapter in library.chapters {
+            try validateID(chapter.id)
+            try require(chapterIDs.insert(chapter.id).inserted, "Duplicate chapter identifier \(chapter.id).")
+            try require(stories[chapter.storyID] != nil, "Chapter \(chapter.id) has no story.")
+
+            let previousRole = previousRoleByStory.updateValue(chapter.role, forKey: chapter.storyID)
+            try require(chapter.role != .prologue || previousRole == nil, "Prologue \(chapter.id) must be the first chapter in its story.")
+            try require(previousRole != .epilogue, "Epilogue must be the last chapter in story \(chapter.storyID).")
+
+            for block in chapter.blocks {
+                let id = block.id
+                try require(blockIDs.insert(id).inserted, "Duplicate block identifier \(id).")
+                switch block {
+                case .scene:
+                    try require(scenes[id]?.storyID == chapter.storyID, "Chapter \(chapter.id) references missing or cross-story scene \(id).")
+                case .level:
+                    try validateID(id)
+                    try require(scenes[id] == nil, "Level \(id) duplicates a scene identifier.")
+                }
+            }
+        }
         for value in library.scenes {
             try sourceID(value.id)
             try require(stories[value.storyID] != nil, "Scene \(value.id) has no story.")
+            try require(blockIDs.contains(value.id), "Scene \(value.id) has no chapter.")
         }
         for value in manuscripts.values {
             try require(scenes[value.sceneID] != nil && value.revision >= 0, "Manuscript has no scene or an invalid revision.")
+        }
+        func anchor(_ anchor: TextAnchor) throws {
+            try validateID(anchor.sceneID)
+            try require(scenes[anchor.sceneID] != nil, "Text anchor has no scene.")
+            try require(anchor.revision >= 0 && anchor.start >= 0 && anchor.length >= 0 && anchor.start <= Int.max - anchor.length, "Invalid text anchor range or revision.")
+            // Historical anchors may outlive their text. Never require current text
+            // to match a previous revision's offsets or quote.
+        }
+        func evidence(_ evidence: EvidenceReference) throws {
+            try validateID(evidence.id)
+            try validateID(evidence.sourceID)
+            if evidence.kind == "manuscript" || evidence.kind == "scene" {
+                try require(scenes[evidence.sourceID] != nil, "Scene evidence has no scene.")
+            }
+            if let value = evidence.anchor { try anchor(value) }
         }
         for value in lore.values {
             try sourceID(value.id)

@@ -31,12 +31,11 @@ enum NativeSmoke {
                     (try? await view.evaluateJavaScript("Boolean(document.querySelector('[contenteditable=true]'))")) as? Bool == true
                 }
                 try require(view.url?.path.hasPrefix(Bundle.main.bundleURL.path + "/") == true, "editor assets resolve inside the packaged app, never the build tree")
-                guard let fixture = model.library.scenes.first(where: { $0.id == "scene-5" }) else { throw Failure("Greyhaven scene-5 missing") }
-                model.switchScene(fixture)
-                try await wait("fixture scene switch") { model.sceneID == fixture.id && !model.switching }
+                let fixtureID = "scene-5"
+                try require(await model.switchBlock(fixtureID), "fixture scene switch")
                 try await Task.sleep(for: .milliseconds(250))
                 let before = try await model.editor.export()
-                try require(before.sceneID == fixture.id, "bridge document identity")
+                try require(before.sceneID == fixtureID, "bridge document identity")
                 _ = try await view.evaluateJavaScript("""
                 (() => { const e = document.querySelector('[contenteditable=true]'); e.focus();
                 const range = document.createRange(); range.selectNodeContents(e); range.collapse(false);
@@ -75,8 +74,7 @@ enum NativeSmoke {
                 if let source = observations.first(where: { $0.category == "CHARACTER" })?.evidence.first(where: { $0.kind == "lore" }) {
                     model.navigateEvidence(source)
                     try require(model.route == "lore" && model.selectedLoreID == source.sourceID, "evidence selects its exact lore source")
-                    model.switchScene(fixture)
-                    try await wait("return from lore evidence") { model.route == "writing" && !model.switching }
+                    try require(await model.switchBlock(fixtureID) && model.route == "writing", "return from lore evidence")
                 }
                 let styleConcerns = Array(observations.filter { $0.category == "STYLE" }.prefix(2))
                 try require(styleConcerns.count == 2, "independent stylistic feedback opportunities")
@@ -91,30 +89,28 @@ enum NativeSmoke {
                 let originalStyle = model.library.agents.first { $0.categories.contains("STYLE") }!
                 let learnedStyle = AgentMemoryEngine.adjustedAgents(in: model.library, worldID: model.worldID!).first { $0.id == originalStyle.id }!
                 try require(learnedStyle.patternThreshold > originalStyle.patternThreshold, "feedback measurably changed later review threshold")
-                model.createWorld(name: "Smoke World")
-                try await wait("created world selected") { model.world?.name == "Smoke World" }
-                model.createStory(title: "First Smoke Story")
-                try await wait("created story selected") { model.story?.title == "First Smoke Story" && !model.switching }
-                model.createStory(title: "Second Smoke Story")
-                try await wait("second story selected") { model.story?.title == "Second Smoke Story" && !model.switching }
+                try require(await model.createWorld(name: "Smoke World") && model.world?.name == "Smoke World", "created world selected")
+                try require(await model.createStory(title: "First Smoke Story") && model.story?.title == "First Smoke Story", "created story selected")
+                try require(await model.createStory(title: "Second Smoke Story") && model.story?.title == "Second Smoke Story", "second story selected")
                 try require(model.library.stories.filter { $0.worldID == model.worldID }.count == 2, "multiple stories share created world")
-                let authoredStory = model.story!
-                let earlierScene = model.scene!
+                guard let chapterID = model.chapter?.id, let earlierSceneID = model.sceneID, let earlierTime = model.scene?.time else {
+                    throw Failure("new story opened its initial chapter and scene")
+                }
                 try await model.editor.insertText("Aster was promoted to Corporal.")
                 try require(await model.flush(), "writer-authored earlier scene")
                 guard let asterID = model.createEntity(name: "Aster", kind: "character", aliases: "Aster Vale") else { throw Failure("entity creation") }
-                model.addLore(title: "Smoke Lore")
+                try require(await model.addLore(title: "Smoke Lore"), "lore creation")
                 let loreIndex = model.library.lore.count - 1
                 model.library.lore[loreIndex].markdown = "# Aster\n\nAster begins as Private."
                 model.establishCanonicalFact(entityID: asterID, property: "rank", value: "Private", quote: "Aster begins as Private.", loreID: model.library.lore[loreIndex].id)
-                model.establishEvent(entityID: asterID, property: "rank", value: "Corporal", quote: "Aster was promoted to Corporal.", time: earlierScene.time)
-                model.createScene(storyID: authoredStory.id, title: "Later", chapter: "Chapter 2", time: earlierScene.time + 1)
-                try await wait("writer-created later scene") { model.scene?.title == "Later" && !model.switching }
+                model.establishEvent(entityID: asterID, property: "rank", value: "Corporal", quote: "Aster was promoted to Corporal.", time: earlierTime)
+                try require(await model.createScene(chapterID: chapterID, title: "Later", time: earlierTime + 1)
+                            && model.scene?.title == "Later" && model.chapter?.id == chapterID, "writer-created later scene targeted its chapter")
                 try await model.editor.insertText("Private Aster stepped forward.")
                 try require(await model.flush(), "writer-authored later mistake")
                 model.review(deliberate: true)
                 try await wait("writer-authored continuity review") { !model.reviewing }
-                try require(model.observations.contains { $0.category == "CHARACTER" && $0.evidence.contains { $0.sourceID == earlierScene.id } }, "new world continuity cites writer-established earlier event")
+                try require(model.observations.contains { $0.category == "CHARACTER" && $0.evidence.contains { $0.sourceID == earlierSceneID } }, "new world continuity cites writer-established earlier event")
                 try require(await model.flush(), "final flush")
                 let reloaded = try LibraryStore(directory: store.directory).load()
                 try require(reloaded.manuscripts.contains { $0.text.contains("Native smoke: saved across process restart.") }, "independent store reload")
@@ -131,23 +127,25 @@ enum NativeSmoke {
         }
     }
 
-    private static func require(_ condition: Bool, _ label: String) throws { if !condition { throw Failure(label) } }
-    private static func wait(_ label: String, condition: @MainActor () async -> Bool) async throws {
+    static func require(_ condition: Bool, _ label: String) throws { if !condition { throw Failure(label) } }
+    static func wait(_ label: String, condition: @MainActor () async -> Bool) async throws {
         for _ in 0..<150 {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
         throw Failure("Timed out: \(label)")
     }
-    private static func findWebView() -> WKWebView? {
+    static func findWebView(in window: NSWindow? = nil) -> WKWebView? {
         func descend(_ view: NSView) -> WKWebView? {
             if let web = view as? WKWebView { return web }
             return view.subviews.lazy.compactMap(descend).first
         }
+        if let window { return window.contentView.flatMap(descend) }
         return NSApplication.shared.windows.compactMap(\.contentView).lazy.compactMap(descend).first
     }
-    private struct Failure: Error, CustomStringConvertible {
+    struct Failure: LocalizedError, CustomStringConvertible {
         let description: String
+        var errorDescription: String? { description }
         init(_ description: String) { self.description = description }
     }
 }

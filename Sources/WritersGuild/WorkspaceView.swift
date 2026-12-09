@@ -6,8 +6,7 @@ struct WorkspaceView: View {
   @ObservedObject var model: WorkspaceModel
   @State private var creation: String?
   @State private var title = ""
-  @State private var chapter = "Chapter 1"
-  @State private var storyID = ""
+  @State private var chapterID: ID?
   @State private var time = 1
 
   var body: some View {
@@ -62,11 +61,12 @@ struct WorkspaceView: View {
     .frame(minWidth: 1000, minHeight: 680)
     .sheet(isPresented: Binding(get: { creation != nil }, set: { if !$0 { creation = nil } })) {
       creationForm
+        .interactiveDismissDisabled(model.switching)
     }
     .sheet(item: $model.evidence) { reference in evidenceSheet(reference) }
     .alert(
       "Writers Guild needs attention",
-      isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })
+      isPresented: Binding(get: { creation == nil && model.error != nil }, set: { if !$0 { model.error = nil } })
     ) {
       Button("OK") { model.error = nil }
     } message: {
@@ -79,38 +79,32 @@ struct WorkspaceView: View {
       Section("Worlds") {
         ForEach(model.library.worlds) { world in
           Button {
-            model.selectWorld(world.id)
+            Task { await model.selectWorld(world.id) }
           } label: {
             Label(
               world.name,
               systemImage: world.id == model.worldID ? "globe.americas.fill" : "globe.americas"
             )
             .fontWeight(world.id == model.worldID ? .semibold : .regular)
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).disabled(model.switching)
         }
       }
       ForEach(model.library.stories.filter { $0.worldID == model.worldID }) { story in
         Section(story.title) {
-          ForEach(
-            model.library.scenes.filter { $0.storyID == story.id }.sorted { $0.order < $1.order }
-          ) { scene in
+          ForEach(model.library.chapters(for: story.id)) { chapter in
+            Text(model.library.chapterLabel(chapter))
+              .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(chapter.blocks) { block in
+              blockRow(block)
+            }
             Button {
-              model.switchScene(scene)
+              begin("Scene", chapterID: chapter.id)
             } label: {
-              VStack(alignment: .leading, spacing: 3) {
-                Text(scene.title).fontWeight(
-                  model.sceneID == scene.id && model.route == "writing" ? .semibold : .regular)
-                Text(scene.chapter).font(.caption2).foregroundStyle(.secondary)
-              }.padding(.vertical, 3)
-            }.buttonStyle(.plain).disabled(model.switching)
+              Label("New scene", systemImage: "plus")
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary).padding(.leading, 10)
+            .disabled(model.switching)
           }
-          Button {
-            storyID = story.id
-            begin("Scene")
-          } label: {
-            Label("New scene", systemImage: "plus")
-          }
-          .buttonStyle(.plain).foregroundStyle(.secondary)
         }
       }
       Section("World & Guild") {
@@ -129,8 +123,39 @@ struct WorkspaceView: View {
           Label("Add / Open", systemImage: "plus.circle")
         }
         .menuStyle(.borderlessButton)
+        .disabled(model.switching)
       }
     }.listStyle(.sidebar)
+  }
+
+  @ViewBuilder private func blockRow(_ block: ManuscriptBlock) -> some View {
+    switch block {
+    case .scene(let id):
+      if let scene = model.library.scenes.first(where: { $0.id == id }) {
+        blockButton(scene.title, id: id, icon: "doc.text")
+      }
+    case .level(let level):
+      let reference = level.gameplayReference == nil ? "Unbound" : "Reference unverified"
+      blockButton(level.title, id: level.id, icon: "gamecontroller",
+                  detail: "Level · \(reference) · Story time \(level.time)")
+    }
+  }
+
+  private func blockButton(_ title: String, id: ID, icon: String, detail: String? = nil) -> some View {
+    Button {
+      Task { await model.switchBlock(id) }
+    } label: {
+      VStack(alignment: .leading, spacing: 3) {
+        Label(title, systemImage: icon)
+          .fontWeight(model.blockID == id && model.route == "writing" ? .semibold : .regular)
+        if let detail {
+          Text(detail).font(.caption2).foregroundStyle(.secondary)
+        }
+      }
+      .padding(.vertical, 3)
+    }
+    .buttonStyle(.plain).disabled(model.switching).padding(.leading, 10)
+    .accessibilityIdentifier("manuscript-block-\(id)")
   }
 
   private func navigation(_ title: String, route: String, icon: String) -> some View {
@@ -141,14 +166,16 @@ struct WorkspaceView: View {
     }.buttonStyle(.plain)
   }
 
-  private var writing: some View {
-    HSplitView {
-      VStack(spacing: 0) {
-        if let scene = model.scene {
+  @ViewBuilder private var writing: some View {
+    if let level = model.level, let chapter = model.chapter {
+      levelDetails(level, chapter: chapter)
+    } else if let scene = model.scene, let chapter = model.chapter {
+      HSplitView {
+        VStack(spacing: 0) {
           HStack {
             VStack(alignment: .leading, spacing: 4) {
-              Text(scene.chapter.uppercased()).font(.caption).tracking(1.5).foregroundStyle(
-                .secondary)
+              Text(model.library.chapterLabel(chapter).uppercased()).font(.caption).tracking(1.5)
+                .foregroundStyle(.secondary)
               Text(scene.title).font(.title2.weight(.medium))
             }
             Spacer()
@@ -157,16 +184,38 @@ struct WorkspaceView: View {
           Divider()
           ManuscriptEditor(controller: model.editor)
             .id(ObjectIdentifier(model.editor))
-        } else {
-          ContentUnavailableView(
-            "A world holds many stories", systemImage: "book.closed",
-            description: Text("Create a story to begin writing."))
+        }.frame(minWidth: 450)
+        if !model.quietTime {
+          observationInspector.frame(minWidth: 250, idealWidth: 295, maxWidth: 370)
         }
-      }.frame(minWidth: 450)
-      if !model.quietTime {
-        observationInspector.frame(minWidth: 250, idealWidth: 295, maxWidth: 370)
       }
+    } else {
+      ContentUnavailableView(
+        "A world holds many stories", systemImage: "book.closed",
+        description: Text("Create a story to begin writing."))
     }
+  }
+
+  private func levelDetails(_ level: Level, chapter: Chapter) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        Text(model.library.chapterLabel(chapter).uppercased()).font(.caption).tracking(1.5)
+          .foregroundStyle(.secondary)
+        Text(level.title).font(.title2.weight(.medium))
+        Text("Story time \(level.time)").font(.caption).foregroundStyle(.secondary)
+        Label("Level · Not playable", systemImage: "gamecontroller").font(.headline)
+        Divider()
+        Text("Intent").font(.headline)
+        Text(level.intentNote ?? "No intent note.").textSelection(.enabled)
+        Text("Gameplay reference").font(.headline)
+        if let reference = level.gameplayReference {
+          Text("Supplied, unverified").foregroundStyle(.secondary)
+          Text(reference).textSelection(.enabled)
+        } else {
+          Text("Unbound — no gameplay reference supplied.").foregroundStyle(.secondary)
+        }
+      }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+    }.accessibilityIdentifier("level-details-\(level.id)")
   }
 
   private var observationInspector: some View {
@@ -235,36 +284,46 @@ struct WorkspaceView: View {
     }
   }
 
-  private func begin(_ kind: String) {
+  private func begin(_ kind: String, chapterID: ID? = nil) {
     title = ""
+    time = 1
+    self.chapterID = chapterID
     creation = kind
   }
   private var creationForm: some View {
     VStack(alignment: .leading, spacing: 20) {
       Text("New \(creation ?? "")").font(.title2)
       TextField("Name", text: $title).textFieldStyle(.roundedBorder)
-      if creation == "Scene" {
-        TextField("Chapter", text: $chapter)
+      if creation == "Scene", let chapter = model.library.chapters.first(where: { $0.id == chapterID }) {
+        Text(model.library.chapterLabel(chapter)).font(.headline)
         Stepper("Story time: \(time)", value: $time)
         Text("Chronology is independent of where the scene appears in the manuscript.").font(
           .caption
         ).foregroundStyle(.secondary)
       }
+      if let error = model.error {
+        Text(error).font(.callout).foregroundStyle(.red)
+      }
       HStack {
-        Button("Cancel") { creation = nil }.keyboardShortcut(.cancelAction)
+        Button("Cancel") { creation = nil }.keyboardShortcut(.cancelAction).disabled(model.switching)
         Spacer()
         Button("Create") {
-          switch creation {
-          case "World": model.createWorld(name: title)
-          case "Story": model.createStory(title: title)
-          case "Lore": model.addLore(title: title)
-          case "Scene":
-            model.createScene(storyID: storyID, title: title, chapter: chapter, time: time)
-          default: break
+          Task {
+            model.error = nil
+            let created: Bool
+            switch creation {
+            case "World": created = await model.createWorld(name: title)
+            case "Story": created = await model.createStory(title: title)
+            case "Lore": created = await model.addLore(title: title)
+            case "Scene":
+              guard let chapterID else { return }
+              created = await model.createScene(chapterID: chapterID, title: title, time: time)
+            default: return
+            }
+            if created { creation = nil }
           }
-          creation = nil
         }.keyboardShortcut(.defaultAction).disabled(
-          title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          model.switching || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }.padding(28).frame(width: 400)
   }

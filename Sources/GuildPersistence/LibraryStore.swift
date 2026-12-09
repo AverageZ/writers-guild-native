@@ -39,6 +39,8 @@ public enum LibraryStoreError: Error, LocalizedError {
 /// Call load() before editing an existing library. Never pass an older snapshot back
 /// through the same owner: Library itself has no generation token.
 public final class LibraryStore {
+    private static let schemaVersion = 2
+
     public let directory: URL
     private let database: SQLiteConnection
     private var generation: Int?
@@ -60,9 +62,9 @@ public final class LibraryStore {
         }
         database = try SQLiteConnection(url: databaseURL)
         try database.execute("PRAGMA foreign_keys = ON")
-        try database.execute("PRAGMA journal_mode = WAL")
         try database.execute("PRAGMA synchronous = FULL")
-        try migrate()
+        try initializeSchema()
+        try database.execute("PRAGMA journal_mode = WAL")
         let check = try database.statement("PRAGMA quick_check")
         guard try check.step(), check.text(0) == "ok" else {
             throw LibraryStoreError.database("Integrity check failed; no data was reset.")
@@ -150,11 +152,13 @@ public final class LibraryStore {
         return result
     }
 
-    private func migrate() throws {
+    private func initializeSchema() throws {
         try database.execute("BEGIN IMMEDIATE")
         do {
             let version = try database.integer("PRAGMA user_version")
-            guard version <= 1 else { throw LibraryStoreError.unsupportedSchema(version) }
+            guard version == 0 || version == Self.schemaVersion else {
+                throw LibraryStoreError.unsupportedSchema(version)
+            }
             if version == 0 {
                 guard try database.integer("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'") == 0 else {
                     throw LibraryStoreError.invalidData("Unversioned database already contains tables; refusing to overwrite it.")
@@ -171,7 +175,7 @@ public final class LibraryStore {
                     CREATE INDEX records_story ON records(story_id,kind);
                     CREATE INDEX records_scene ON records(scene_id,kind);
                     CREATE VIRTUAL TABLE source_search USING fts5(id UNINDEXED, world_id UNINDEXED, kind UNINDEXED, label, body, tokenize='unicode61');
-                    PRAGMA user_version = 1;
+                    PRAGMA user_version = \(Self.schemaVersion);
                     """)
             }
             try database.execute("COMMIT")
@@ -208,6 +212,7 @@ public final class LibraryStore {
         func world(_ sceneID: ID) -> ID? { scenes[sceneID].flatMap { stories[$0.storyID]?.worldID } }
         for (i, value) in library.worlds.enumerated() { try add("world", value, value.id, i, world: value.id) }
         for (i, value) in library.stories.enumerated() { try add("story", value, value.id, i, world: value.worldID, story: value.id) }
+        for (i, value) in library.chapters.enumerated() { try add("chapter", value, value.id, i, world: stories[value.storyID]?.worldID, story: value.storyID) }
         for (i, value) in library.scenes.enumerated() { try add("scene", value, value.id, i, world: world(value.id), story: value.storyID, scene: value.id) }
         for (i, value) in library.manuscripts.enumerated() {
             let folder = "manuscripts/\(value.sceneID)"
@@ -245,6 +250,7 @@ public final class LibraryStore {
             switch kind {
             case "world": library.worlds.append(try decode(World.self, id: { $0.id }))
             case "story": library.stories.append(try decode(Story.self, id: { $0.id }))
+            case "chapter": library.chapters.append(try decode(Chapter.self, id: { $0.id }))
             case "scene": library.scenes.append(try decode(Scene.self, id: { $0.id }))
             case "manuscript":
                 let stored = try decode(StoredManuscript.self, id: { $0.sceneID })

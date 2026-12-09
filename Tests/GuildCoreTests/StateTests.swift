@@ -26,10 +26,25 @@ struct StateTests {
     @Test func flashbackUsesChronologyNotPresentationOrder() {
         let library = Greyhaven.make()
         let flashback = scene("scene-flashback", in: library)
-        #expect(flashback.order > scene("scene-5", in: library).order)
+        let readingOrder = library.chapters(for: flashback.storyID).flatMap(\.blocks).map(\.id)
+        #expect(readingOrder.firstIndex(of: flashback.id)! > readingOrder.firstIndex(of: "scene-5")!)
         let state = WorldState(library: library, scene: flashback)
         #expect(state.value(entityID: "rowan", property: "rank")?.value == "Private")
         #expect(state.value(entityID: "brass-key", property: "owner")?.value == "elise")
+    }
+
+    @Test func chapterHeadingsCountOnlyRegularChaptersInTheirStory() {
+        var library = Library()
+        let prologue = Chapter(storyID: "story", role: .prologue)
+        let opening = Chapter(storyID: "story", title: "Epilogue")
+        let sibling = Chapter(storyID: "other")
+        let second = Chapter(storyID: "story")
+        let epilogue = Chapter(storyID: "story", role: .epilogue)
+        library.chapters = [prologue, opening, sibling, second, epilogue]
+
+        #expect(library.chapters(for: "story").map { library.chapterLabel($0) } == [
+            "Prologue", "Chapter 1 · Epilogue", "Chapter 2", "Epilogue"
+        ])
     }
 
     @Test func storiesAndWorldsAreIsolated() {

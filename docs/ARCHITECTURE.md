@@ -25,7 +25,7 @@ SwiftUI / AppKit shell ── EditorHost ── typed WKWebView bridge ── Wo
 
 ## Chronology and authority
 
-A scene has both presentation order and story time. A story has a world-time offset. State queries are isolated by world and story, bounded by time and event sequence; future events never become prior evidence because search happened to return them first. Canon initializes authoritative facts; writer-established events change story-local state. Text extraction produces pending claims, never automatic state changes. Every state value retains its evidence.
+Chapter records define a Story's reading order; each Chapter orders Scene references and structural Level blocks in one list. A Scene owns its manuscript independently of placement. A Level owns planning metadata, not a manuscript or an event. State queries use world/story scope, story time and event sequence rather than chapter order. Canon initializes authoritative facts; writer-established events change story-local state. Text extraction produces pending claims, never automatic state changes. Every state value retains its evidence.
 
 Within a scene, deterministic checks use safely relocated accepted-event anchors to provide a sequence cutoff at the passage being checked. The establishing promotion does not flag itself, but a later second depiction does. Missing source context does not manufacture a textual ordering: the explicit timeline remains authoritative. Semantic comparisons use the scene's accepted state snapshot, not a sentence-by-sentence simulation.
 

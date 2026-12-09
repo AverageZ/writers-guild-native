@@ -10,7 +10,8 @@ struct MemoryTests {
         var library = Library()
         library.worlds = [World(id: "world", name: "World"), World(id: "other", name: "Other")]
         library.stories = [Story(id: "story", worldID: "world", title: "Story")]
-        library.scenes = [Scene(id: "scene", storyID: "story", title: "Scene", order: 0, time: 1)]
+        library.chapters = [Chapter(id: "chapter", storyID: "story", blocks: [.scene("scene")])]
+        library.scenes = [Scene(id: "scene", storyID: "story", title: "Scene", time: 1)]
         library.agents = [
             AgentDefinition(id: "guild.style", name: "Style", role: "Style review", categories: ["STYLE"], traits: [], patternThreshold: 3),
             AgentDefinition(id: "guild.continuity", name: "Continuity", role: "Continuity review", categories: ["CONTINUITY"], traits: [], patternThreshold: 3)
