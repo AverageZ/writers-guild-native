@@ -32,7 +32,20 @@ final class LibraryStoreTests: XCTestCase {
         var library = Library()
         library.worlds = [World(id: "world-z", name: "The Reach"), World(id: "world-a", name: "Elsewhere")]
         library.stories = [Story(id: "story", worldID: "world-z", title: "The Crossing", worldOffset: -20)]
-        library.scenes = [Scene(id: "scene", storyID: "story", title: "The Gate", chapter: "Arrival", order: 7, time: 3)]
+        library.scenes = [
+            Scene(id: "scene", storyID: "story", title: "The Gate", time: 3),
+            Scene(id: "scene-two", storyID: "story", title: "Beyond the Gate", time: 5)
+        ]
+        library.chapters = [
+            Chapter(id: "prologue", storyID: "story", role: .prologue),
+            Chapter(id: "arrival", storyID: "story", title: "Arrival", blocks: [
+                .scene("scene"),
+                .level(Level(id: "level", title: "Watchtower", time: 4, intentNote: "Evade approaching sentries.")),
+                .scene("scene-two")
+            ]),
+            Chapter(id: "clearing", storyID: "story"),
+            Chapter(id: "epilogue", storyID: "story", role: .epilogue)
+        ]
         let text = "Élise 👩🏽‍🚀 crossed the northern gate.\nPerhaps Rowan was ready.\nA\u{00A0}B e\u{0301} 漢字"
         library.manuscripts = [Manuscript(sceneID: "scene", html: "<h2>Élise 👩🏽‍🚀</h2><p><strong>northern</strong> <em>gate</em><br>Perhaps <s>Rowan</s> <a href=\"https://example.com\">ready</a>.</p><ul><li>A&nbsp;B é 漢字</li></ul>", text: text, revision: 1)]
         library.lore = [Lore(id: "lore", worldID: "world-z", title: "Northern Gate", markdown: "# Northern Gate\n\nÉlise’s **northern** gate is old.\n"), Lore(id: "other-lore", worldID: "world-a", title: "Northern Gate", markdown: "A northern gate in another world.")]
@@ -71,13 +84,19 @@ final class LibraryStoreTests: XCTestCase {
         }
     }
 
-    func testEmptyInitializationAndCompleteUnicodeRoundTrip() throws {
+    func testMixedChaptersAndUnicodeSourcesRoundTrip() throws {
         let directory = try temporaryDirectory()
         let store = try LibraryStore(directory: directory)
         XCTAssertEqual(try store.load(), Library())
-        let expected = fixture()
+        var expected = fixture()
+        expected.stories.append(Story(id: "other-story", worldID: "world-a", title: "Elsewhere"))
+        expected.chapters.insert(Chapter(id: "other-prologue", storyID: "other-story", role: .prologue), at: 2)
+        expected.chapters.insert(Chapter(id: "other-epilogue", storyID: "other-story", role: .epilogue), at: 3)
         try store.save(expected)
-        XCTAssertEqual(try LibraryStore(directory: directory).load(), expected)
+        let reopened = try LibraryStore(directory: directory)
+        XCTAssertEqual(try reopened.load(), expected)
+        XCTAssertTrue(try reopened.search("Watchtower", worldID: "world-z").isEmpty)
+        XCTAssertTrue(try reopened.search("sentries", worldID: "world-z").isEmpty)
         let html = try XCTUnwrap(sourceFiles(directory, extension: "html").first)
         XCTAssertEqual(try String(contentsOf: html, encoding: .utf8), expected.manuscripts[0].html)
         let plainText = try XCTUnwrap(sourceFiles(directory, extension: "txt").first)
@@ -106,25 +125,43 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(try store.load(), novel)
     }
 
-    func testTransactionFailurePreservesCommittedNovelAndNewSources() throws {
+    func testFailedMixedChapterCommitPreservesHierarchyAndSceneSources() throws {
         let directory = try temporaryDirectory()
         let store = try LibraryStore(directory: directory)
         let original = fixture()
         try store.save(original)
-        try sql("CREATE TRIGGER reject_records BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT, 'simulated disk transaction failure'); END;", directory: directory)
+        // Reject COMMIT, not an earlier statement: all replacement rows and index
+        // entries can be written, but the new metadata triggers a deferred violation.
+        try sql("""
+            CREATE TABLE commit_parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE commit_guard(parent INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER reject_commit AFTER UPDATE ON store_metadata
+            BEGIN INSERT INTO commit_guard VALUES(1); END;
+            """, directory: directory)
         var changed = original
         changed.manuscripts[0].revision += 1
         changed.manuscripts[0].html = "<p>Uncommitted but preserved writing.</p>"
         changed.manuscripts[0].text = "Uncommitted but preserved writing."
-        XCTAssertThrowsError(try store.save(changed))
-        XCTAssertEqual(try LibraryStore(directory: directory).load(), original)
+        changed.chapters[1].blocks.swapAt(1, 2)
+        changed.chapters.swapAt(1, 2)
+        changed.events[0].value = "Captain"
+        changed.events[0].evidence.quote = "Uncommitted citation"
+        XCTAssertThrowsError(try store.save(changed)) { error in
+            guard case LibraryStoreError.database(let reason) = error else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertTrue(reason.contains("FOREIGN KEY"))
+        }
+        let reopened = try LibraryStore(directory: directory)
+        XCTAssertEqual(try reopened.load(), original)
         let html = try sourceFiles(directory, extension: "html").map { try String(contentsOf: $0, encoding: .utf8) }
         XCTAssertTrue(html.contains(original.manuscripts[0].html))
         XCTAssertTrue(html.contains(changed.manuscripts[0].html))
-        XCTAssertEqual(Set(try store.search("northern", worldID: "world-z").map(\.kind)), ["lore", "manuscript"])
-        try sql("DROP TRIGGER reject_records;", directory: directory)
+        let text = try sourceFiles(directory, extension: "txt").map { try String(contentsOf: $0, encoding: .utf8) }
+        XCTAssertEqual(Set(text), [original.manuscripts[0].text, changed.manuscripts[0].text])
+        XCTAssertEqual(Set(try reopened.search("northern", worldID: "world-z").map(\.kind)), ["lore", "manuscript"])
+        XCTAssertTrue(try reopened.search("Uncommitted", worldID: "world-z").isEmpty)
+        try sql("DROP TRIGGER reject_commit;", directory: directory)
         try store.save(changed)
-        XCTAssertEqual(try store.load(), changed)
+        XCTAssertEqual(try LibraryStore(directory: directory).load(), changed)
     }
 
     func testSourceCorruptionIsExplicitAndCannotBeOverwrittenBySave() throws {
@@ -157,6 +194,27 @@ final class LibraryStoreTests: XCTestCase {
         }
     }
 
+    func testLegacySchemaIsRejectedWithoutResettingDatabaseOrSources() throws {
+        let directory = try temporaryDirectory()
+        try sql("""
+            PRAGMA user_version = 1;
+            CREATE TABLE records(kind TEXT, id TEXT, payload BLOB);
+            INSERT INTO records VALUES('scene', 'scene', '{"id":"scene","chapter":"Arrival","order":7}');
+            """, directory: directory)
+        let database = directory.appendingPathComponent("library.sqlite3")
+        let legacyBytes = try Data(contentsOf: database)
+        let source = directory.appendingPathComponent("sources/manuscripts/scene/legacy.html")
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let sourceBytes = Data("<p>Legacy writing.</p>".utf8)
+        try sourceBytes.write(to: source)
+
+        XCTAssertThrowsError(try LibraryStore(directory: directory)) { error in
+            guard case LibraryStoreError.unsupportedSchema(1) = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertEqual(try Data(contentsOf: database), legacyBytes)
+        XCTAssertEqual(try Data(contentsOf: source), sourceBytes)
+    }
+
     func testInvalidIDsAndCrossWorldOwnershipRejectWithoutDamagingNovel() throws {
         let directory = try temporaryDirectory()
         let store = try LibraryStore(directory: directory)
@@ -173,6 +231,43 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.save(invalid))
         XCTAssertEqual(try store.load(), original)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.deletingLastPathComponent().appendingPathComponent("escape.md").path))
+    }
+
+    func testInvalidChapterOwnershipAndRolesCannotReplaceCommittedNovel() throws {
+        let directory = try temporaryDirectory()
+        let store = try LibraryStore(directory: directory)
+        let original = fixture()
+        try store.save(original)
+        let edits: [(String, (inout Library) -> Void)] = [
+            ("chapter without story", { $0.chapters[1].storyID = "missing" }),
+            ("duplicate chapter", { $0.chapters[2].id = $0.chapters[1].id }),
+            ("orphaned scene", { _ = $0.chapters[1].blocks.removeLast() }),
+            ("multiply owned scene", { $0.chapters[2].blocks = [.scene("scene-two")] }),
+            ("absent scene", { $0.chapters[2].blocks = [.scene("missing")] }),
+            ("cross-story scene", {
+                $0.stories.append(Story(id: "other-story", worldID: "world-z", title: "Another tale"))
+                $0.chapters[1].storyID = "other-story"
+            }),
+            ("duplicate level", { $0.chapters[2].blocks = [$0.chapters[1].blocks[1]] }),
+            ("level with the id of an unlinked scene", {
+                $0.chapters[1].blocks[2] = .level(Level(id: "scene-two", title: "Collision", time: 5))
+            }),
+            ("late prologue", { $0.chapters.swapAt(0, 1) }),
+            ("early epilogue", { $0.chapters.swapAt(2, 3) }),
+            ("second prologue", { $0.chapters[2].role = .prologue }),
+            ("second epilogue", { $0.chapters[2].role = .epilogue }),
+            ("level manuscript", { $0.manuscripts.append(Manuscript(sceneID: "level")) }),
+            ("level citation", { $0.events[0].evidence.sourceID = "level" }),
+            ("level citation anchor", { $0.events[0].evidence.anchor?.sceneID = "level" })
+        ]
+        for (name, edit) in edits {
+            var invalid = original
+            edit(&invalid)
+            XCTAssertThrowsError(try store.save(invalid), name) { error in
+                guard case LibraryStoreError.invalidData = error else { return XCTFail("\(name): \(error)") }
+            }
+        }
+        XCTAssertEqual(try LibraryStore(directory: directory).load(), original)
     }
 
     func testIndependentStoresRejectStaleWritesUntilReload() throws {

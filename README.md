@@ -35,28 +35,30 @@ swift run WritersGuild
 
 By default the library is under `~/Library/Application Support/Writers Guild/`. **Add / Open → Open Library Folder** selects another library. An empty folder starts with the Greyhaven fixture. Use **New World** for your own setting.
 
+New libraries use the mixed-chapter schema. Older development libraries are not migrated or reset. To try this build, open a new folder rather than deleting an old library.
+
 ```sh
 build/WritersGuild.app/Contents/MacOS/WritersGuild --library /absolute/path/to/library
 ```
 
 ## Try the grounded vertical slice
 
-1. Open **Greyhaven → The Homecoming → The road to Old Town** (Chapter 5).
+1. Open **Greyhaven → The Homecoming → Chapter 3 → The road to Old Town**.
 2. Choose **Let the Guild Read** (`⌘⇧R`). Deterministic checks also run after two seconds of settled text.
 3. Click a highlighted passage or an observation. Open its evidence links to see the prior scene, lore, or canonical entity.
-4. Inspect **The new insignia** (Chapter 4), **A key entrusted** (Chapter 2), and **The south stair** (Chapter 1). They establish rank, ownership, and location.
-5. Open **World State** in Chapter 5: Jonas's `knowledge.brothersKiller` is false. In Chapter 8 it is true. The flashback appears later in presentation but uses story time 2. **The Quiet Watch** does not inherit The Homecoming's events.
+4. Inspect **The new insignia**, **A key entrusted**, and **The south stair**. They establish rank, ownership, and location. In **Chapter 1**, the **Crossing the southern road** Level sits between the two Scenes and opens nonplayable details, not prose.
+5. Open **World State** in **The road to Old Town**: Jonas's `knowledge.brothersKiller` is false. In **The confession** it is true. The flashback appears later in presentation but uses story time 2. **The Quiet Watch** does not inherit The Homecoming's events.
 6. **Useful**, **Dismiss**, and **Intentional** record feedback, not prose edits. Give repeated style feedback, then **End Session**. Inspect the resulting episodes, tentative beliefs and effective pattern threshold in **Guild Hall**.
 7. **Quiet Time** hides Guild annotations/inspector and defers automatic reviews; writing and saving continue.
 
 ### Write your own world
 
-- **Add / Open** creates worlds, stories and lore. Each story's sidebar has **New scene**.
+- **Add / Open** creates worlds, stories and lore. A new story gets an opening chapter and Scene. Use **New scene** under a chapter to add prose there.
 - **Lore** edits writer-owned Markdown. Agents cannot modify it.
 - **World State** adds entities/aliases, canonical facts cited to exact lore quotes, and explicit story events cited to exact current-scene quotes.
 - Relationship values are stable entity IDs shown in World State. Examples: `rank = Corporal`, `owner = elise`, `location = south-exit`, `southOf = old-town`, `knowledge.brothersKiller = true`.
 - Review-produced claims remain unestablished until you choose **Establish as event**. Accepting a critique does not accept a claim.
-- Scene presentation order, chronological time, and story world-time offset are separate controls. Moving a scene's time also moves its writer-established events.
+- Chapters and their mixed blocks define reading order; story time remains separate. Moving a Scene's story time also moves its writer-established events.
 
 You do **not** need to import all your lore before writing or reviewing. For continuity in a new world, add the relevant entities/aliases and establish the facts or earlier events you want checked. Lore Markdown is not automatically converted into structured canon. Known entities can produce pending claims without existing lore; without registered entities, semantic continuity has no subjects to ground and returns no findings. Deterministic text checks remain available.
 
@@ -85,7 +87,17 @@ build/WritersGuild.app/Contents/MacOS/WritersGuild --library /tmp/writers-guild-
 
 It writes `smoke-result.json` and an actual WKWebView `editor-native.png` snapshot into that disposable folder. Use a new empty path to repeat the first phase.
 
-Verified with the installed toolchain: 63 native tests (30 XCTest + 33 Swift Testing), 14 browser cases across Chromium/WebKit, actual Foundation Models reviews of Greyhaven, and the native app smoke/reopen scenario with semantic review enabled. The WKWebView snapshot visually verifies the actual writing surface. Full desktop screenshot/accessibility automation requires macOS permissions not granted in this environment.
+Earlier verification recorded 63 native tests (30 XCTest + 33 Swift Testing), 14 browser cases across Chromium/WebKit, actual Foundation Models reviews of Greyhaven, and the native app smoke/reopen scenario with semantic review enabled. The WKWebView snapshot visually verified the writing surface. Full desktop screenshot/accessibility automation requires macOS permissions not granted in that environment.
+
+To verify the mixed-chapter workspace without a live model, run these commands in a graphical session:
+
+```sh
+mixed_library=$(mktemp -d)
+build/WritersGuild.app/Contents/MacOS/WritersGuild --library "$mixed_library" --mixed-chapter-smoke
+build/WritersGuild.app/Contents/MacOS/WritersGuild --library "$mixed_library" --mixed-chapter-smoke
+```
+
+The first process makes a real editor edit, injects a failed export to confirm navigation leaves the draft and caret in place, then visits the Level and the next Scene. It quits normally after another edit. The second process verifies the saved text, mixed order, and original accepted evidence. The first run writes `mixed-chapter-level.png` and `mixed-chapter-smoke.json` in the disposable folder.
 
 ## Storage and recovery
 
@@ -95,6 +107,7 @@ Manuscripts are **portable semantic HTML, not Wordgard JSON**. Supported semanti
 
 ## Current limits
 
+- Chapters and structural Levels are persisted and navigable. Chapter management and reordering, Level creation/reference editing, and gameplay are not available in this slice.
 - English deterministic heuristics are intentionally conservative, not general narrative understanding. Rank syntax, directional travel, and possession patterns are bounded; ambiguous phrasing requires semantic review or explicit writer-established events.
 - Apple semantic review is operational on compatible systems, but remains fallible. Real-model verification caught false positives and incorrect extracted claims as well as correctly cited rank discrepancies; grounded references are not a truth guarantee.
 - Local reviews cover a scene, not a novel-wide semantic audit. Extraction is bounded to 1,200 UTF-16 units, eight relevant/related entities, and three state properties per entity. Comparison sessions run only for extracted static conflicts or repeated transitions and use state immediately before the mentioning paragraph. No whole novel or lore document is sent to a session.

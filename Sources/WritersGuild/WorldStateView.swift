@@ -34,23 +34,22 @@ struct WorldStateView: View {
     }
 
     @ViewBuilder private var chronology: some View {
-        if let index = model.library.scenes.firstIndex(where: { $0.id == model.sceneID }) {
-            Text("\(model.library.scenes[index].chapter) · \(model.library.scenes[index].title)").font(.headline)
-            HStack {
-                TextField("Title", text: Binding(get: { model.library.scenes[index].title }, set: { model.library.scenes[index].title = $0; model.save() }))
-                TextField("Chapter", text: Binding(get: { model.library.scenes[index].chapter }, set: { model.library.scenes[index].chapter = $0; model.save() }))
-            }
-            HStack {
-                Stepper("Presentation order \(model.library.scenes[index].order)", value: Binding(get: { model.library.scenes[index].order }, set: { model.library.scenes[index].order = $0; model.save() }))
-                Spacer()
-                Stepper("Story time \(model.library.scenes[index].time)", value: Binding(get: { model.library.scenes[index].time }, set: { newTime in
-                    model.setSceneTime(newTime, sceneID: model.library.scenes[index].id)
+        if let scene = model.scene {
+            Text(model.library.sceneLabel(scene)).font(.headline)
+            TextField("Title", text: Binding(
+                get: { model.library.scenes.first { $0.id == scene.id }?.title ?? scene.title },
+                set: { title in
+                    guard let index = model.library.scenes.firstIndex(where: { $0.id == scene.id }) else { return }
+                    model.library.scenes[index].title = title
+                    model.save()
                 }))
-            }
-            if let storyIndex = model.library.stories.firstIndex(where: { $0.id == model.scene?.storyID }) {
+            Stepper("Story time \(scene.time)", value: Binding(
+                get: { model.library.scenes.first { $0.id == scene.id }?.time ?? scene.time },
+                set: { model.setSceneTime($0, sceneID: scene.id) }))
+            if let storyIndex = model.library.stories.firstIndex(where: { $0.id == scene.storyID }) {
                 Stepper("Story's world-time offset \(model.library.stories[storyIndex].worldOffset)", value: Binding(get: { model.library.stories[storyIndex].worldOffset }, set: { model.library.stories[storyIndex].worldOffset = $0; model.save(); model.review(deliberate: false) }))
             }
-            Text("Reordering presentation does not change chronology. Changing scene time moves its established events with it.").font(.caption).foregroundStyle(.secondary)
+            Text("Changing scene time moves its established events with it.").font(.caption).foregroundStyle(.secondary)
         } else { Text("Open a scene to inspect its point-in-time state.") }
     }
 

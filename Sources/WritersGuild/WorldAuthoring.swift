@@ -74,7 +74,7 @@ extension WorkspaceModel {
         } else {
             error = "Evidence must uniquely quote this scene. Include more context if the same passage appears twice."; return nil
         }
-        let evidence = EvidenceReference(kind: "scene", sourceID: scene.id, label: "\(scene.chapter) · \(scene.title)", quote: quote, anchor: anchor)
+        let evidence = EvidenceReference(kind: "scene", sourceID: scene.id, label: library.sceneLabel(scene), quote: quote, anchor: anchor)
         let sequence = (library.events.filter { $0.storyID == scene.storyID && $0.time == time }.map(\.sequence).max() ?? -1) + 1
         return StoryEvent(storyID: scene.storyID, sceneID: scene.id, time: time, sequence: sequence,
                           entityID: entityID, property: property, value: value, evidence: evidence)

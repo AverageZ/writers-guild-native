@@ -72,7 +72,8 @@ public final class EditorController: NSObject, ObservableObject {
         } else {
             resources = Bundle.module
         }
-        guard let directory = resources.resourceURL?.appendingPathComponent("Editor", isDirectory: true),
+        // Bundle URLs can be base-relative; WebKit reports absolute URLs to both guards.
+        guard let directory = resources.resourceURL?.appendingPathComponent("Editor", isDirectory: true).absoluteURL,
               FileManager.default.fileExists(atPath: directory.appendingPathComponent("index.html").path) else {
             report("Bundled manuscript editor is missing. Run npm ci && npm run build in Editor before building the app.")
             return

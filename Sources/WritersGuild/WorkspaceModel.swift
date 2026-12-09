@@ -10,7 +10,7 @@ import EditorHost
 final class WorkspaceModel: ObservableObject {
     @Published var library = Library()
     @Published var worldID: ID?
-    @Published var sceneID: ID?
+    @Published private(set) var blockID: ID?
     @Published var route = "writing"
     @Published var selectedObservationID: ID?
     @Published var selectedLoreID: ID?
@@ -28,31 +28,52 @@ final class WorkspaceModel: ObservableObject {
     let provider = AppleModelProvider()
     let coordinator = ReviewCoordinator()
     private(set) var store: LibraryStore?
-    private var editorLoaded = false
     private var saveTask: Task<Void, Never>?
 
     var world: World? { library.worlds.first { $0.id == worldID } }
-    var scene: Scene? { library.scenes.first { $0.id == sceneID } }
-    var story: Story? { library.stories.first { $0.id == scene?.storyID } }
-    var manuscript: Manuscript? { library.manuscripts.first { $0.sceneID == sceneID } }
+    var scene: Scene? {
+        guard let blockID else { return nil }
+        return library.scenes.first { $0.id == blockID }
+    }
+    var sceneID: ID? { scene?.id }
+    var chapter: Chapter? { blockID.flatMap { library.chapter(containing: $0) } }
+    var level: Level? {
+        guard case let .level(level)? = chapter?.blocks.first(where: { $0.id == blockID }) else { return nil }
+        return level
+    }
+    var story: Story? {
+        guard let chapter else { return nil }
+        return library.stories.first { $0.id == chapter.storyID }
+    }
+    var manuscript: Manuscript? {
+        guard let blockID else { return nil }
+        return library.manuscripts.first { $0.sceneID == blockID }
+    }
     var observations: [AgentObservation] {
-        library.observations.filter { $0.anchor.sceneID == sceneID && [.unread, .read, .accepted].contains($0.status) }
+        guard let sceneID else { return [] }
+        return library.observations.filter { $0.anchor.sceneID == sceneID && [.unread, .read, .accepted].contains($0.status) }
     }
     var pendingClaims: [NarrativeClaim] {
-        library.claims.filter { $0.sceneID == sceneID && [.pending, .conflict, .ambiguous].contains($0.status) && $0.anchor.revision == manuscript?.revision }
+        guard let sceneID, let manuscript else { return [] }
+        return library.claims.filter { $0.sceneID == sceneID && [.pending, .conflict, .ambiguous].contains($0.status) && $0.anchor.revision == manuscript.revision }
     }
 
     init() {
         connectEditor()
         do {
             let args = CommandLine.arguments
+            let mixedSmoke = args.contains("--mixed-chapter-smoke")
+            quietTime = mixedSmoke
             let directory: URL
-            if let index = args.firstIndex(of: "--library"), args.indices.contains(index + 1) {
+            if let index = args.firstIndex(of: "--library"), args.indices.contains(index + 1),
+               !args[index + 1].hasPrefix("--") {
                 directory = URL(fileURLWithPath: args[index + 1], isDirectory: true)
             } else {
+                if mixedSmoke { throw NativeSmoke.Failure("Mixed chapter smoke requires an explicit disposable --library directory") }
                 directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                     .appendingPathComponent("Writers Guild", isDirectory: true)
             }
+            if mixedSmoke { try MixedChapterSmoke.checkLibraryDirectory(directory) }
             try open(directory)
         } catch { self.error = error.localizedDescription; status = "Library could not be opened; original files untouched." }
     }
@@ -83,58 +104,76 @@ final class WorkspaceModel: ObservableObject {
         store = nextStore
         library = next
         worldID = next.worlds.first?.id
-        sceneID = nil
-        route = "writing"
-        editorLoaded = false
-        let firstStory = next.stories.first { $0.worldID == worldID }
-        if let initial = next.scenes.filter({ $0.storyID == firstStory?.id }).sorted(by: { $0.order < $1.order }).first {
-            activate(initial)
-        }
+        activate(initialBlock(in: worldID))
         status = "Saved locally · \(directory.lastPathComponent)"
     }
 
     func chooseLibrary() {
         Task {
-            guard await flush() else { return }
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = true
-            panel.prompt = "Open Library"; panel.message = "Choose a Writers Guild library folder. An empty folder starts with Greyhaven."
-            if panel.runModal() == .OK, let url = panel.url {
-                do { try open(url) } catch { self.error = error.localizedDescription }
+            await transition {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = true
+                panel.prompt = "Open Library"; panel.message = "Choose a Writers Guild library folder. An empty folder starts with Greyhaven."
+                guard panel.runModal() == .OK, let url = panel.url else { return false }
+                do { try open(url); return true }
+                catch { self.error = error.localizedDescription; return false }
             }
         }
     }
 
-    func switchScene(_ next: Scene) {
-        guard !switching else { return }
-        switching = true
-        Task {
-            defer { switching = false }
-            guard await flush() else { return }
-            activate(next)
-            do { try await waitForEditor() } catch { self.error = error.localizedDescription }
-        }
+    @discardableResult
+    func switchBlock(_ id: ID) async -> Bool {
+        await transition { activate(id) }
     }
 
-    private func activate(_ next: Scene) {
+    private func initialBlock(in worldID: ID?) -> ID? {
+        for story in library.stories where story.worldID == worldID {
+            for chapter in library.chapters where chapter.storyID == story.id {
+                if let block = chapter.blocks.first { return block.id }
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func activate(_ id: ID?) -> Bool {
+        if let id {
+            guard let chapter = library.chapter(containing: id),
+                  let story = library.stories.first(where: { $0.id == chapter.storyID }) else { return false }
+            worldID = story.worldID
+        }
         cancelReviews()
-        sceneID = next.id
-        worldID = library.stories.first { $0.id == next.storyID }?.worldID
+        blockID = id
         selectedObservationID = nil
         route = "writing"
-        if let document = manuscript { editor.load(document); editorLoaded = true }
-        refreshAnnotations()
+        if let document = manuscript {
+            editor.load(document)
+            refreshAnnotations()
+        }
+        return true
     }
 
-    func selectWorld(_ id: ID) {
+    func selectWorld(_ id: ID) async {
+        guard !switching else { return }
         guard id != worldID else { route = "writing"; return }
-        Task {
-            guard await flush() else { return }
-            cancelReviews()
-            worldID = id; sceneID = nil; editorLoaded = false; route = "writing"
-            let storyIDs = Set(library.stories.filter { $0.worldID == id }.map(\.id))
-            if let next = library.scenes.filter({ storyIDs.contains($0.storyID) }).sorted(by: { $0.order < $1.order }).first { activate(next) }
+        await transition {
+            guard library.worlds.contains(where: { $0.id == id }) else { return false }
+            worldID = id
+            return activate(initialBlock(in: id))
         }
+    }
+
+    @discardableResult
+    private func transition(_ select: () -> Bool) async -> Bool {
+        guard !switching else { return false }
+        switching = true
+        defer { switching = false }
+        guard await flush(), select() else { return false }
+        if route == "writing", let sceneID {
+            do { try await waitForEditor(sceneID: sceneID) }
+            catch { self.error = error.localizedDescription }
+        }
+        return true
     }
 
     func documentChanged(_ document: Manuscript) {
@@ -142,25 +181,28 @@ final class WorkspaceModel: ObservableObject {
               document.revision >= library.manuscripts[index].revision else { return }
         guard document != library.manuscripts[index] else { return }
         library.manuscripts[index] = document
+        let isSelectedScene = document.sceneID == blockID
         for index in library.observations.indices where library.observations[index].anchor.sceneID == document.sceneID {
             if [.unread, .read, .accepted].contains(library.observations[index].status) { library.observations[index].status = .obsolete }
         }
-        cancelReviews()
-        refreshAnnotations()
+        if isSelectedScene {
+            cancelReviews()
+            refreshAnnotations()
+        }
         status = "Saving…"
         saveTask?.cancel()
         saveTask = Task {
             do { try await Task.sleep(for: .milliseconds(250)); save() } catch { }
         }
-        if document.sceneID == sceneID && !quietTime { review(deliberate: false) }
+        if isSelectedScene && !quietTime { review(deliberate: false) }
     }
 
     @discardableResult
     func flush() async -> Bool {
         saveTask?.cancel()
-        if editorLoaded {
+        if let sceneID {
             do {
-                try await waitForEditor()
+                try await waitForEditor(sceneID: sceneID)
                 documentChanged(try await editor.export())
             }
             catch { self.error = "Could not finish saving the editor: \(error.localizedDescription)"; return false }
@@ -169,7 +211,7 @@ final class WorkspaceModel: ObservableObject {
         return save()
     }
 
-    private func waitForEditor() async throws {
+    private func waitForEditor(sceneID: ID) async throws {
         let deadline = ContinuousClock.now + .seconds(15)
         while !editor.isLoaded || editor.loadedSceneID != sceneID {
             if let message = editor.lastError { throw EditorBridgeError.unavailable(message) }
@@ -179,39 +221,77 @@ final class WorkspaceModel: ObservableObject {
     }
 
     @discardableResult
-    func save() -> Bool {
+    func save() -> Bool { save(library) }
+
+    private func save(_ snapshot: Library) -> Bool {
         guard let store else { error = "No writable library is open."; return false }
-        do { try store.save(library); status = "Saved locally"; return true }
+        do { try store.save(snapshot); status = "Saved locally"; return true }
         catch { self.error = error.localizedDescription; status = "Save failed — keep this window open"; return false }
     }
 
-    func createWorld(name: String) {
+    private func commitCreation(_ next: Library) -> Bool {
+        guard save(next) else { return false }
+        library = next
+        return true
+    }
+
+    func createWorld(name: String) async -> Bool {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        let newWorld = World(name: value)
-        library.worlds.append(newWorld)
-        if library.agents.isEmpty { library.agents = DeterministicAnalyzer.defaultAgents }
-        save(); selectWorld(newWorld.id)
+        guard !value.isEmpty else { return false }
+        return await transition {
+            let newWorld = World(name: value)
+            var next = library
+            next.worlds.append(newWorld)
+            if next.agents.isEmpty { next.agents = DeterministicAnalyzer.defaultAgents }
+            guard commitCreation(next) else { return false }
+            worldID = newWorld.id
+            return activate(nil)
+        }
     }
 
-    func createStory(title: String) {
-        guard let worldID, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let newStory = Story(worldID: worldID, title: title)
-        library.stories.append(newStory)
-        createScene(storyID: newStory.id, title: "Opening", chapter: "Chapter 1", time: 1)
+    func createStory(title: String) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let worldID, !title.isEmpty else { return false }
+        return await transition {
+            let story = Story(worldID: worldID, title: title)
+            let opening = Scene(storyID: story.id, title: "Opening", time: 1)
+            var next = library
+            next.stories.append(story)
+            next.chapters.append(Chapter(storyID: story.id, blocks: [.scene(opening.id)]))
+            next.scenes.append(opening)
+            next.manuscripts.append(Manuscript(sceneID: opening.id))
+            guard commitCreation(next) else { return false }
+            return activate(opening.id)
+        }
     }
 
-    func createScene(storyID: ID, title: String, chapter: String, time: Int) {
-        let order = (library.scenes.filter { $0.storyID == storyID }.map(\.order).max() ?? 0) + 1
-        let next = Scene(storyID: storyID, title: title, chapter: chapter, order: order, time: time)
-        library.scenes.append(next); library.manuscripts.append(Manuscript(sceneID: next.id))
-        save(); switchScene(next)
+    func createScene(chapterID: ID, title: String, time: Int) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
+        return await transition {
+            guard let index = library.chapters.firstIndex(where: { $0.id == chapterID }) else { return false }
+            let scene = Scene(storyID: library.chapters[index].storyID, title: title, time: time)
+            var next = library
+            next.chapters[index].blocks.append(.scene(scene.id))
+            next.scenes.append(scene)
+            next.manuscripts.append(Manuscript(sceneID: scene.id))
+            guard commitCreation(next) else { return false }
+            return activate(scene.id)
+        }
     }
 
-    func addLore(title: String) {
-        guard let worldID else { return }
-        let lore = Lore(worldID: worldID, title: title)
-        library.lore.append(lore); selectedLoreID = lore.id; save(); route = "lore"
+    func addLore(title: String) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let worldID, !title.isEmpty else { return false }
+        return await transition {
+            let lore = Lore(worldID: worldID, title: title)
+            var next = library
+            next.lore.append(lore)
+            guard commitCreation(next) else { return false }
+            selectedLoreID = lore.id
+            route = "lore"
+            return true
+        }
     }
 
     func review(deliberate: Bool) {
@@ -252,11 +332,16 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    func refreshAnnotations() { editor.annotate(quietTime ? [] : observations.filter { $0.status != .accepted }) }
+    func refreshAnnotations() {
+        guard sceneID != nil else { return }
+        editor.annotate(quietTime ? [] : observations.filter { $0.status != .accepted })
+    }
 
     func selectObservation(_ id: ID) {
+        guard let sceneID,
+              let index = library.observations.firstIndex(where: { $0.id == id && $0.anchor.sceneID == sceneID }) else { return }
         selectedObservationID = id
-        if let index = library.observations.firstIndex(where: { $0.id == id }), library.observations[index].status == .unread {
+        if library.observations[index].status == .unread {
             library.observations[index].status = .read; save()
         }
         editor.scrollTo(id)
@@ -290,8 +375,9 @@ final class WorkspaceModel: ObservableObject {
     func showEvidence(_ reference: EvidenceReference) { evidence = reference }
     func navigateEvidence(_ reference: EvidenceReference) {
         let targetID = reference.anchor?.sceneID ?? reference.sourceID
-        if let target = library.scenes.first(where: { $0.id == targetID }) { switchScene(target) }
-        else if library.lore.contains(where: { $0.id == reference.sourceID }) {
+        if library.scenes.contains(where: { $0.id == targetID }) {
+            Task { await switchBlock(targetID) }
+        } else if library.lore.contains(where: { $0.id == reference.sourceID }) {
             selectedLoreID = reference.sourceID
             route = "lore"
         } else if library.entities.contains(where: { $0.id == reference.sourceID }) {

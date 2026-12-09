@@ -6,13 +6,17 @@ import GuildCore
 @MainActor
 final class ModelBoundaryTests: XCTestCase {
     private func fixture(text: String = "Private Rowan stepped forward.") -> ReviewContext {
-        let scene = Scene(id: "now", storyID: "story", title: "Now", order: 1, time: 5)
+        let scene = Scene(id: "now", storyID: "story", title: "Now", time: 5)
         var library = Library()
         library.worlds = [World(id: "world", name: "World"), World(id: "other-world", name: "Elsewhere")]
         library.stories = [Story(id: "story", worldID: "world", title: "Story", worldOffset: 100),
                            Story(id: "sibling", worldID: "world", title: "Other Story")]
-        library.scenes = [scene, Scene(id: "future", storyID: "story", title: "Future", order: 0, time: 6),
-                          Scene(id: "sibling-scene", storyID: "sibling", title: "Sibling", order: 0, time: 1)]
+        library.chapters = [
+            Chapter(id: "chapter", storyID: "story", blocks: [.scene("future"), .scene(scene.id)]),
+            Chapter(id: "sibling-chapter", storyID: "sibling", blocks: [.scene("sibling-scene")])
+        ]
+        library.scenes = [scene, Scene(id: "future", storyID: "story", title: "Future", time: 6),
+                          Scene(id: "sibling-scene", storyID: "sibling", title: "Sibling", time: 1)]
         library.entities = [Entity(id: "rowan", worldID: "world", name: "Rowan"),
                             Entity(id: "outsider", worldID: "other-world", name: "Rowan")]
         library.agents = [AgentDefinition(id: "guild.character", name: "Character", role: "State critic", categories: ["CHARACTER"], traits: ["Precise"])]

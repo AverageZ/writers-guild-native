@@ -22,16 +22,57 @@ public struct Scene: Codable, Identifiable, Sendable, Equatable {
     public var id: ID
     public var storyID: ID
     public var title: String
-    public var chapter: String
-    public var order: Int
     /// Chronological time independent of presentation order, permitting flashbacks.
     public var time: Int
     public var expectedTense: String
-    public init(id: ID = newID(), storyID: ID, title: String, chapter: String = "Chapter 1", order: Int, time: Int, expectedTense: String = "past") {
-        self.id = id; self.storyID = storyID; self.title = title; self.chapter = chapter
-        self.order = order; self.time = time; self.expectedTense = expectedTense
+    public init(id: ID = newID(), storyID: ID, title: String, time: Int, expectedTense: String = "past") {
+        self.id = id; self.storyID = storyID; self.title = title
+        self.time = time; self.expectedTense = expectedTense
     }
 }
+
+public enum ChapterRole: String, Codable, Sendable {
+    case regular, prologue, epilogue
+}
+
+public struct Chapter: Codable, Identifiable, Sendable, Equatable {
+    public var id: ID
+    public var storyID: ID
+    public var title: String?
+    public var role: ChapterRole
+    /// The sole reading order and chapter membership of both block kinds.
+    public var blocks: [ManuscriptBlock]
+
+    public init(id: ID = newID(), storyID: ID, title: String? = nil, role: ChapterRole = .regular, blocks: [ManuscriptBlock] = []) {
+        self.id = id; self.storyID = storyID; self.title = title; self.role = role; self.blocks = blocks
+    }
+}
+
+public enum ManuscriptBlock: Codable, Identifiable, Sendable, Equatable {
+    case scene(ID)
+    case level(Level)
+
+    public var id: ID {
+        switch self {
+        case .scene(let id): id
+        case .level(let level): level.id
+        }
+    }
+}
+
+public struct Level: Codable, Identifiable, Sendable, Equatable {
+    public var id: ID
+    public var title: String
+    public var time: Int
+    public var intentNote: String?
+    public var gameplayReference: String?
+
+    public init(id: ID = newID(), title: String, time: Int, intentNote: String? = nil, gameplayReference: String? = nil) {
+        self.id = id; self.title = title; self.time = time
+        self.intentNote = intentNote; self.gameplayReference = gameplayReference
+    }
+}
+
 public struct Manuscript: Codable, Sendable, Equatable {
     public var sceneID: ID
     public var html: String
@@ -211,6 +252,8 @@ public struct ReviewRun: Codable, Identifiable, Sendable, Equatable {
 public struct Library: Codable, Sendable, Equatable {
     public var worlds: [World] = []
     public var stories: [Story] = []
+    /// Chapters appear in each story's reading order; scenes are independent records.
+    public var chapters: [Chapter] = []
     public var scenes: [Scene] = []
     public var manuscripts: [Manuscript] = []
     public var lore: [Lore] = []
@@ -225,6 +268,37 @@ public struct Library: Codable, Sendable, Equatable {
     public var reviewRuns: [ReviewRun] = []
     public init() {}
 }
+
+extension Library {
+    public func chapters(for storyID: ID) -> [Chapter] {
+        chapters.filter { $0.storyID == storyID }
+    }
+
+    public func chapter(containing blockID: ID) -> Chapter? {
+        chapters.first { $0.blocks.contains { $0.id == blockID } }
+    }
+
+    public func chapterLabel(_ chapter: Chapter) -> String {
+        let heading: String
+        switch chapter.role {
+        case .prologue: heading = "Prologue"
+        case .epilogue: heading = "Epilogue"
+        case .regular:
+            let preceding = chapters.prefix { $0.id != chapter.id }
+            let number = preceding.reduce(1) { count, item in
+                item.storyID == chapter.storyID && item.role == .regular ? count + 1 : count
+            }
+            heading = "Chapter \(number)"
+        }
+        return chapter.title.map { "\(heading) · \($0)" } ?? heading
+    }
+
+    public func sceneLabel(_ scene: Scene) -> String {
+        guard let chapter = chapter(containing: scene.id) else { return scene.title }
+        return "\(chapterLabel(chapter)) · \(scene.title)"
+    }
+}
+
 public struct ReviewContext: Sendable {
     public var library: Library
     public var scene: Scene
